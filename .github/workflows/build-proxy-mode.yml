@@ -1,0 +1,110 @@
+name: Build Windows & Android (Proxy Mode)
+
+on:
+  workflow_dispatch:
+    inputs:
+      radiance_repo:
+        description: "GitHub repo for modified radiance (owner/repo)"
+        required: false
+        default: ""
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: lantern
+    steps:
+      - name: Checkout lantern
+        uses: actions/checkout@v4
+        with:
+          path: lantern
+
+      - name: Checkout modified radiance
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.radiance_repo != '' && inputs.radiance_repo || format('{0}/radiance', github.repository_owner) }}
+          path: radiance
+
+      - name: Set up Go
+        uses: ./lantern/.github/actions/setup-go
+        with:
+          cache-scope: windows
+
+      - name: Set up MinGW
+        shell: bash
+        run: bash ./scripts/ci/setup-windows-toolchain.sh
+
+      - name: Install Flutter
+        uses: ./lantern/.github/actions/setup-flutter
+
+      - name: Enable Flutter Desktop Support
+        run: flutter config --enable-windows-desktop
+
+      - name: Create placeholder app.env
+        shell: pwsh
+        run: New-Item -ItemType File -Path app.env -Force | Out-Null
+
+      - name: Read app version from pubspec.yaml
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path 'pubspec.yaml' -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
+          echo "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build Windows release
+        shell: pwsh
+        env:
+          CL: /MP4
+        run: |
+          make windows-release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-windows-x64
+          path: lantern/build/windows/x64/runner/Release/
+
+  build-android:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: lantern
+    steps:
+      - name: Checkout lantern
+        uses: actions/checkout@v4
+        with:
+          path: lantern
+
+      - name: Checkout modified radiance
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.radiance_repo != '' && inputs.radiance_repo || format('{0}/radiance', github.repository_owner) }}
+          path: radiance
+
+      - name: Set up Go
+        uses: ./lantern/.github/actions/setup-go
+        with:
+          cache-scope: android
+          gomobile-cache: "true"
+
+      - name: Set up Android
+        uses: ./lantern/.github/actions/setup-android
+
+      - name: Install Flutter
+        uses: ./lantern/.github/actions/setup-flutter
+
+      - name: Create placeholder app.env
+        run: touch app.env
+
+      - name: Install Android dependencies (gomobile)
+        run: make install-android-deps
+
+      - name: Build Android APK
+        run: make pubget && make gen && make android-debug-ci
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-android-apk
+          path: lantern/build/app/outputs/flutter-apk/*.apk

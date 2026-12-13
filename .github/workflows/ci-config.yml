@@ -1,0 +1,54 @@
+name: CI configuration checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/actions/**"
+      - ".github/workflows/**"
+      - "scripts/ci/**"
+      - "scripts/requirements.txt"
+      - "android/abi-targets.properties"
+      - "Makefile"
+      - "tools/localization/**"
+      - "assets/locales/**"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate workflows
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color -shellcheck=
+      - name: Validate composite actions
+        run: ruby scripts/ci/validate_composite_actions.rb
+      - name: Test release tooling
+        run: ./scripts/ci/test-release-tooling.sh
+      - name: Test Android ABI artifact validation
+        run: python3 -m unittest discover -s scripts/ci -p 'verify_android_abis_test.py' -v
+      - name: Test Android native hardening validation
+        run: python3 -m unittest discover -s scripts/ci -p 'verify_android_hardening_test.py' -v
+      - name: Test Android version stamping and artifact validation
+        run: python3 -m unittest discover -s scripts/ci -p '*android_version_test.py' -v
+      - name: Test translation pipeline and PO round-trip
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gettext
+          python3 -m unittest discover -s tools/localization -p 'test_translate.py' -v
+      # The translation run propagates en.po into every locale, so a duplicate msgid or bad
+      # escape has to fail here, before it merges.
+      - name: Check PO files with msgfmt
+        run: for f in assets/locales/*.po; do msgfmt --check -o /dev/null "$f" || exit 1; done
+      - name: Check setup script syntax
+        run: |
+          bash -n .github/actions/setup-flutter/read-version.sh
+          bash -n scripts/ci/choco-retry.sh
+          bash -n scripts/ci/setup-windows-toolchain.sh
+          bash -n scripts/ci/verify_android_version.sh

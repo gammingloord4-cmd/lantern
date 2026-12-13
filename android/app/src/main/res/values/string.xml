@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="disconnect">Disconnect</string>
+    <string name="local_network_denied_tile">Allow Nearby devices in app settings to connect Lantern.</string>
+
+</resources>

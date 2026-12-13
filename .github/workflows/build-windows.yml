@@ -1,0 +1,557 @@
+name: Build Windows
+
+on:
+  workflow_call:
+    secrets:
+      APP_ENV:
+        required: true
+      JOIN_SERVER_CONFIG_URLS:
+        required: false
+      SOAR_ZONE:
+        required: false
+      # Base64 of integration_test/auth/auth_smoke_credentials.dart; only
+      # needed when run_auth_smoke is true.
+      AUTH_SMOKE_CREDENTIALS:
+        required: false
+      SIGNPATH_API_TOKEN:
+        required: false
+      SPARKLE_ED_PRIVATE_KEY:
+        required: false
+    inputs:
+      version:
+        required: true
+        type: string
+      build_type:
+        required: true
+        type: string
+      installer_base_name:
+        required: true
+        type: string
+      flutter_target:
+        description: "Optional Flutter entrypoint used to build the app"
+        required: false
+        type: string
+        default: ""
+      flutter_build_mode:
+        description: "Flutter build mode: release or profile"
+        required: false
+        type: string
+        default: release
+      pubspec_artifact:
+        description: "Artifact containing the version-stamped pubspec.yaml"
+        required: false
+        type: string
+        default: pubspec
+      sign_update_artifact:
+        description: "Generate the Sparkle signature published with this installer"
+        required: false
+        type: boolean
+        default: true
+      auto_update_e2e:
+        description: "Build a fixture that reads the isolated staging appcast"
+        required: false
+        type: boolean
+        default: false
+      backend_environment:
+        description: "Backend environment: prod, or staging for an explicit migration fixture"
+        required: false
+        type: string
+        default: prod
+      migration_e2e:
+        description: "Allow staging backend in an isolated non-production migration fixture"
+        required: false
+        type: boolean
+        default: false
+      package_installer:
+        description: "Package and upload the Windows installer"
+        required: false
+        type: boolean
+        default: true
+      run_installer_smoke:
+        description: "Install the packaged app and run the Windows smoke suite"
+        required: false
+        type: boolean
+        default: true
+      skip_signing:
+        description: "Skip code signing (e.g. for nightly builds)"
+        required: false
+        type: boolean
+        default: false
+      enable_ip_check:
+        description: "Enable public IP change validation in Windows smoke suite"
+        required: false
+        type: boolean
+        default: false
+      run_connect_smoke:
+        description: "Run Windows connect/disconnect smoke test"
+        required: false
+        type: boolean
+        default: true
+      run_payment_smoke:
+        description: "Verify staging checkout rendering and payment-to-Pro conversion"
+        required: false
+        type: boolean
+        default: false
+      run_split_tunnel_website_smoke:
+        description: "Run website split tunneling smoke test"
+        required: false
+        type: boolean
+        default: false
+      run_split_tunnel_apps_smoke:
+        description: "Verify exact executable split tunneling with a launcher and child process"
+        required: false
+        type: boolean
+        default: false
+      run_config_url_smoke:
+        description: "Run config URL smoke tests"
+        required: false
+        type: boolean
+        default: false
+      force_full_tunnel_smoke:
+        description: "Force full tunnel routing mode in smoke tests"
+        required: false
+        type: boolean
+        default: false
+      run_auth_smoke:
+        description: "Run auth smoke integration tests"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  build-windows:
+    env:
+      AUTH_SMOKE_CREDENTIALS_AVAILABLE: ${{ secrets.AUTH_SMOKE_CREDENTIALS != '' }}
+      BUILD_TYPE: ${{ inputs.build_type }}
+      VERSION: ${{ inputs.version }}
+      SOAR_ZONE: ${{ secrets.SOAR_ZONE }}
+      SOAR_PUBLIC_KEY: ${{ vars.SOAR_PUBLIC_KEY }}
+      SIGNPATH_SIGNING_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+      SIGNPATH_ORG_ID: ${{ vars.SIGNPATH_ORG_ID }}
+      SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+    permissions:
+      contents: "read"
+      id-token: "write"
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate signed installer build mode
+        if: ${{ inputs.package_installer && !inputs.skip_signing }}
+        shell: pwsh
+        env:
+          FLUTTER_BUILD_MODE: ${{ inputs.flutter_build_mode }}
+        run: |
+          if ($env:FLUTTER_BUILD_MODE -ne 'release') {
+            throw 'Signed installers must package the Release build validated before publication'
+          }
+
+      - name: Validate backend environment isolation
+        shell: pwsh
+        env:
+          BACKEND_ENVIRONMENT: ${{ inputs.backend_environment }}
+          MIGRATION_E2E: ${{ inputs.migration_e2e }}
+          AUTO_UPDATE_E2E: ${{ inputs.auto_update_e2e }}
+        run: |
+          python scripts/migration-e2e/prepare_installer.py validate `
+            --backend-environment "$env:BACKEND_ENVIRONMENT" `
+            --migration-e2e "$env:MIGRATION_E2E" `
+            --auto-update-e2e "$env:AUTO_UPDATE_E2E" `
+            --build-type "$env:BUILD_TYPE"
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid backend environment isolation inputs' }
+
+      - name: Download pubspec.yaml
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.pubspec_artifact }}
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          cache-scope: windows
+
+      - name: Install WebView2 Runtime
+        # Compilation downloads the WebView2 SDK separately. The runtime is
+        # needed only when this job actually launches the app.
+        if: ${{ (inputs.package_installer && (inputs.run_installer_smoke || !inputs.skip_signing)) || inputs.run_auth_smoke || inputs.run_payment_smoke }}
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "MicrosoftEdgeWebView2Setup.exe"
+          Start-Process -FilePath ".\MicrosoftEdgeWebView2Setup.exe" -ArgumentList "/silent", "/install" -Wait
+
+      - name: Set up MinGW
+        shell: bash
+        run: bash ./scripts/ci/setup-windows-toolchain.sh
+
+      - name: Windows split-tunnel regression tests
+        shell: pwsh
+        working-directory: lantern-core
+        env:
+          LANTERN_REQUIRE_SHORT_PATH_TEST: ${{ inputs.run_split_tunnel_apps_smoke && '1' || '' }}
+        run: |
+          go test -v -timeout 2m ./apps ./internal/processpath
+          if ($LASTEXITCODE -ne 0) { throw 'Windows executable path tests failed' }
+          go test -v -timeout 2m -tags 'with_gvisor,with_quic,with_wireguard,with_utls,with_grpc' -run '^TestSplitTunnel' .
+          if ($LASTEXITCODE -ne 0) { throw 'Windows split-tunnel rule tests failed' }
+          go test ./cmd/split_tunnel_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Split-tunnel probe tests failed' }
+
+      - name: Windows installed-browser discovery smoke
+        if: ${{ inputs.run_split_tunnel_apps_smoke }}
+        shell: pwsh
+        timeout-minutes: 10
+        working-directory: lantern-core
+        run: |
+          $browserCandidates = @(
+            (Join-Path $env:ProgramFiles 'Mozilla Firefox\firefox.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Mozilla Firefox\firefox.exe')
+          )
+          $browserExe = $browserCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (-not $browserExe) {
+            $installer = Join-Path $env:RUNNER_TEMP 'firefox-discovery-fixture.exe'
+            try {
+              Invoke-WebRequest -Uri 'https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=en-US' -OutFile $installer -TimeoutSec 120
+              $signature = Get-AuthenticodeSignature -LiteralPath $installer
+              if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Mozilla Corporation') {
+                throw 'Firefox fixture installer did not have a valid Mozilla signature'
+              }
+              $install = Start-Process -FilePath $installer -ArgumentList '/S', '/MaintenanceService=false', '/RegisterDefaultAgent=false' -PassThru
+              if (-not $install.WaitForExit(180000)) {
+                Stop-Process -Id $install.Id -Force -ErrorAction SilentlyContinue
+                throw 'Firefox fixture installation timed out'
+              }
+              if ($install.ExitCode -ne 0) { throw "Firefox fixture installation failed: $($install.ExitCode)" }
+            } finally {
+              if (Test-Path -LiteralPath $installer) { Remove-Item -LiteralPath $installer -Force }
+            }
+            $browserExe = $browserCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          }
+          if (-not $browserExe) { throw 'Firefox executable is missing; browser discovery cannot be tested' }
+          Write-Host "Installed browser fixture: $browserExe (version $((Get-Item -LiteralPath $browserExe).VersionInfo.ProductVersion))"
+          $env:LANTERN_SMOKE_BROWSER_EXE = $browserExe
+          go test -v -count=1 -timeout 2m -run '^TestWindowsInstalledBrowserDiscovery$' ./apps
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Firefox was not discovered by the app picker' }
+
+      - name: Install Flutter
+        uses: ./.github/actions/setup-flutter
+
+      - name: Enable Flutter Desktop Support
+        run: |
+          flutter config --enable-windows-desktop
+
+      - name: Decode APP_ENV
+        uses: timheuer/base64-to-file@v1.2
+        with:
+          fileName: "app.env"
+          fileDir: ${{ github.workspace }}
+          encodedString: ${{ secrets.APP_ENV }}
+
+      - name: Install Inno Setup 6
+        if: ${{ inputs.package_installer }}
+        shell: bash
+        # The runner image preinstalls Inno Setup (currently 6.7.1). A bare
+        # --version=6.5.0 now fails ("a newer version is already installed; use
+        # --allow-downgrade"), so pin to 6.7.1 with --allow-downgrade: the install
+        # is deterministic and the Languages dir stays "Inno Setup 6". The vendored
+        # Farsi/ChineseSimplified .isl files are "6.5.0+" and message-key-identical
+        # to 6.7.1's Default.isl, so they remain valid as-is.
+        run: ./scripts/ci/choco-retry.sh -y innosetup --version=6.7.1 --allow-downgrade
+
+      - name: Install unofficial Inno Setup translations
+        if: ${{ inputs.package_installer }}
+        shell: pwsh
+        # Chinese Simplified and Farsi/Persian are not bundled Inno translations;
+        # copy the vendored .isl files into Inno's Languages dir so inno_setup.iss
+        # can reference them as compiler:Languages\<name>.isl. (Russian is bundled;
+        # en is Default.isl.)
+        run: |
+          $langDir = "C:\Program Files (x86)\Inno Setup 6\Languages"
+          if (-not (Test-Path $langDir)) {
+            Write-Error "Inno Setup Languages dir not found: $langDir"
+            exit 1
+          }
+          foreach ($isl in 'ChineseSimplified.isl', 'Farsi.isl') {
+            Copy-Item "windows\packaging\exe\isl\$isl" "$langDir\$isl" -Force
+            Write-Host "Installed $isl -> $langDir"
+          }
+
+      - name: Read app version from pubspec.yaml
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path 'pubspec.yaml' -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
+          $name    = (Select-String -Path 'pubspec.yaml' -Pattern '^name:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
+          echo "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          echo "APP_NAME=$name"       | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "APP_NAME=$name"
+          Write-Host "APP_VERSION=$version"
+
+      - name: Build Windows binaries
+        shell: pwsh
+        env:
+          AUTO_UPDATE_E2E: ${{ inputs.auto_update_e2e }}
+          RADIANCE_ENV: ${{ inputs.backend_environment == 'staging' && 'staging' || '' }}
+          FLUTTER_BUILD_MODE: ${{ inputs.flutter_build_mode }}
+          FLUTTER_TARGET: ${{ inputs.flutter_target }}
+          # Parallelize translation units, not MSBuild projects: plugins install
+          # NuGet dependencies into a shared directory. Bound memory use on CI.
+          CL: /MP4
+        run: |
+          switch ($env:FLUTTER_BUILD_MODE) {
+            'release' { make windows-release }
+            'profile' { make windows-profile-ci }
+            default {
+              Write-Error "Unsupported Windows Flutter build mode: $env:FLUTTER_BUILD_MODE"
+              exit 2
+            }
+          }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Windows build failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+
+          Write-Host "=== Files in build/windows/x64/runner/Release/ ==="
+          if (Test-Path "build/windows/x64/runner/Release/") {
+            Get-ChildItem -Path "build/windows/x64/runner/Release/" -Recurse | Select-Object -First 20 FullName
+          } else {
+            Write-Warning "Release directory does not exist"
+          }
+
+      - name: Windows payment smoke
+        if: ${{ inputs.run_payment_smoke }}
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          ./.github/scripts/windows_smoke_suite.ps1 `
+            -ServiceExe "build/windows/x64/runner/Release/lanternd.exe" `
+            -ServiceEnvironment staging `
+            -RunConnectSmoke:$false `
+            -RunPaymentSmoke
+
+      - name: Upload Windows payment smoke diagnostics
+        if: ${{ always() && inputs.run_payment_smoke }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-payment-smoke
+          path: build/windows-payment-smoke
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Sign and inventory every Windows binary
+        if: ${{ !inputs.skip_signing }}
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          ./scripts/ci/windows-signing.ps1 -Action Sign `
+            -Directory "build/windows/x64/runner/Release" `
+            -ManifestPath "$env:RUNNER_TEMP/windows-signing/signed-payload.json"
+
+      - name: Signing disabled for this run
+        if: ${{ inputs.skip_signing }}
+        shell: pwsh
+        run: |
+          Write-Host "Skipping embedded and installer signing for this run."
+
+      - name: Upload signed Windows app fixture
+        if: ${{ !inputs.package_installer }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-windows-app-fixture
+          path: build/windows/x64/runner/Release
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Render staging migration service commands
+        if: ${{ inputs.package_installer && inputs.migration_e2e }}
+        shell: pwsh
+        env:
+          BACKEND_ENVIRONMENT: ${{ inputs.backend_environment }}
+          MIGRATION_E2E: ${{ inputs.migration_e2e }}
+          AUTO_UPDATE_E2E: ${{ inputs.auto_update_e2e }}
+        run: |
+          python scripts/migration-e2e/prepare_installer.py render `
+            --backend-environment "$env:BACKEND_ENVIRONMENT" `
+            --migration-e2e "$env:MIGRATION_E2E" `
+            --auto-update-e2e "$env:AUTO_UPDATE_E2E" `
+            --build-type "$env:BUILD_TYPE" `
+            --template windows/packaging/exe/inno_setup.iss `
+            --output windows/packaging/exe/inno_setup.iss `
+            --metadata "$env:RUNNER_TEMP/migration-e2e-installer-build.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Staging installer rendering failed' }
+
+      - name: Upload staging migration installer build evidence
+        if: ${{ inputs.package_installer && inputs.migration_e2e }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-installer-migration-e2e-build
+          path: ${{ runner.temp }}/migration-e2e-installer-build.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Package the signed payload without rebuilding
+        if: ${{ inputs.package_installer }}
+        shell: pwsh
+        timeout-minutes: 35
+        env:
+          FULL_INSTALLER_NAME: ${{ inputs.installer_base_name }}${{ inputs.build_type != 'production' && format('-{0}', inputs.build_type) || '' }}
+          SIGN_WINDOWS_PAYLOAD: ${{ !inputs.skip_signing }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          python -m pip install -r scripts/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Installer renderer dependency installation failed' }
+          $script = "$env:RUNNER_TEMP/windows-package/lantern.iss"
+          $renderArgs = @(
+            'scripts/ci/render_windows_installer.py',
+            '--template', 'windows/packaging/exe/inno_setup.iss',
+            '--config', 'windows/packaging/exe/make_config.yaml',
+            '--source', 'build/windows/x64/runner/Release',
+            '--version', $env:APP_VERSION,
+            '--output-name', $env:FULL_INSTALLER_NAME,
+            '--output', $script
+          )
+          $compilerArgs = @("/O$env:GITHUB_WORKSPACE")
+          if ($env:SIGN_WINDOWS_PAYLOAD -eq 'true') {
+            $renderArgs += '--signed'
+            # Inno expands $q/$f. The callback reads credentials only from its
+            # inherited environment and signs setup AND the generated uninstaller.
+            $callback = Join-Path $env:GITHUB_WORKSPACE 'scripts/ci/windows-signing.ps1'
+            $signCommand = 'lantern=$q{0}$q -NoProfile -NonInteractive -File $q{1}$q -Action SignInstaller -FilePath $f' -f (Get-Command pwsh).Source, $callback
+            $compilerArgs += "/S$signCommand"
+          }
+          & python @renderArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows installer rendering failed' }
+          $compilerArgs += $script
+          & 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe' @compilerArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows installer compilation/signing failed' }
+          if ($env:SIGN_WINDOWS_PAYLOAD -eq 'true') {
+            ./scripts/ci/windows-signing.ps1 -Action Verify `
+              -Directory 'build/windows/x64/runner/Release' `
+              -ManifestPath "$env:RUNNER_TEMP/windows-signing/signed-payload.json"
+            $signature = Get-AuthenticodeSignature -LiteralPath "$env:FULL_INSTALLER_NAME.exe"
+            if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode') {
+              throw "Installer signature is invalid: $($signature.Status)"
+            }
+          }
+
+      - name: Verify installed candidate signatures and updater startup
+        if: ${{ inputs.package_installer && !inputs.skip_signing }}
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          FULL_INSTALLER_NAME: ${{ inputs.installer_base_name }}${{ inputs.build_type != 'production' && format('-{0}', inputs.build_type) || '' }}
+          LANTERN_WINDOWS_CANDIDATE_SMOKE: 'true'
+        run: |
+          $versionParts = $env:APP_VERSION -split '\+', 2
+          if ($versionParts.Count -ne 2) { throw 'Candidate version is missing its build number' }
+          ./.github/scripts/windows_candidate_smoke.ps1 `
+            -InstallerPath "$env:FULL_INSTALLER_NAME.exe" `
+            -PayloadManifest "$env:RUNNER_TEMP/windows-signing/signed-payload.json" `
+            -ExpectedBuild $versionParts[1] -ExpectedDisplay $versionParts[0] `
+            -ArtifactDirectory "$env:RUNNER_TEMP/windows-candidate-smoke"
+
+      - name: Upload candidate signature and startup evidence
+        if: ${{ always() && inputs.package_installer && !inputs.skip_signing }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-candidate-validation
+          path: |
+            ${{ runner.temp }}/windows-signing
+            ${{ runner.temp }}/windows-candidate-smoke
+            ${{ runner.temp }}/windows-package/*.iss
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Sign Windows update
+        if: ${{ inputs.package_installer && !inputs.skip_signing && inputs.sign_update_artifact }}
+        shell: pwsh
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          FULL_INSTALLER_NAME: ${{ inputs.installer_base_name }}${{ inputs.build_type != 'production' && format('-{0}', inputs.build_type) || '' }}
+        run: |
+          & ".\.github\scripts\sign_windows_update.ps1" `
+            -InstallerPath "$env:FULL_INSTALLER_NAME.exe" `
+            -SignaturePath "$env:RUNNER_TEMP\$env:FULL_INSTALLER_NAME.exe.sparkle-signature"
+
+      - name: Windows installer smoke suite
+        if: ${{ inputs.package_installer && inputs.run_installer_smoke }}
+        shell: pwsh
+        timeout-minutes: 30
+        env:
+          FULL_INSTALLER_NAME: ${{ inputs.installer_base_name }}${{ inputs.build_type != 'production' && format('-{0}', inputs.build_type) || '' }}
+          JOIN_SERVER_CONFIG_URLS: ${{ secrets.JOIN_SERVER_CONFIG_URLS }}
+          JOIN_SERVER_CONFIG_SERVER_NAME: ${{ vars.JOIN_SERVER_CONFIG_SERVER_NAME }}
+        run: |
+          $installerPath = "$env:FULL_INSTALLER_NAME.exe"
+          $runSplitTunnelWebsiteSmoke = "${{ inputs.run_split_tunnel_website_smoke }}" -eq "true"
+          $runSplitTunnelAppsSmoke = "${{ inputs.run_split_tunnel_apps_smoke }}" -eq "true"
+          $runConfigUrlSmoke = "${{ inputs.run_config_url_smoke }}" -eq "true"
+          $forceFullTunnelSmoke = "${{ inputs.force_full_tunnel_smoke }}" -eq "true"
+          $enableIpCheck = "${{ inputs.enable_ip_check }}" -eq "true"
+          $runConnectSmoke = "${{ inputs.run_connect_smoke }}" -eq "true"
+          Write-Host "Windows smoke options: connect=$runConnectSmoke splitTunnelWebsite=$runSplitTunnelWebsiteSmoke splitTunnelApps=$runSplitTunnelAppsSmoke configUrl=$runConfigUrlSmoke forceFullTunnel=$forceFullTunnelSmoke ipCheck=$enableIpCheck"
+          ./.github/scripts/windows_smoke_suite.ps1 `
+            -UseInstaller `
+            -InstallerPath $installerPath `
+            -RunConnectSmoke:$runConnectSmoke `
+            -RunSplitTunnelWebsiteSmoke:$runSplitTunnelWebsiteSmoke `
+            -RunSplitTunnelAppsSmoke:$runSplitTunnelAppsSmoke `
+            -RunConfigUrlSmoke:$runConfigUrlSmoke `
+            -EnableIpCheck:$enableIpCheck `
+            -ForceFullTunnel:$forceFullTunnelSmoke
+
+      # Overwrites the committed fromEnvironment shim with real credentials.
+      # Skipped when the secret is absent so an empty file never clobbers the
+      # shim; the auth smoke suite then fails at runtime with a clear message.
+      - name: Write auth smoke credentials
+        if: ${{ inputs.run_auth_smoke && env.AUTH_SMOKE_CREDENTIALS_AVAILABLE == 'true' }}
+        uses: timheuer/base64-to-file@v1.2
+        with:
+          fileName: "auth_smoke_credentials.dart"
+          fileDir: ${{ github.workspace }}/integration_test/auth
+          encodedString: ${{ secrets.AUTH_SMOKE_CREDENTIALS }}
+
+      # Transitional fallback kept in place while the auth + connect smoke suite stabilizes.
+      - name: Windows UI auth smoke integration
+        if: ${{ inputs.run_auth_smoke }}
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          flutter test integration_test/auth/auth_smoke_test.dart -d windows --reporter=expanded --dart-define=DISABLE_SYSTEM_TRAY=true
+
+      - name: Upload failed installer diagnostics
+        if: ${{ failure() && inputs.package_installer }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-failure
+          path: |
+            ${{ inputs.installer_base_name }}${{ inputs.build_type != 'production' && format('-{0}', inputs.build_type) || '' }}.exe
+            ${{ runner.temp }}/windows-package
+          if-no-files-found: ignore
+          retention-days: 2
+
+      - name: Upload Windows split-tunnel screenshots
+        if: ${{ always() && inputs.run_split_tunnel_apps_smoke }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-split-tunnel-screenshots
+          path: build/windows-split-tunnel-smoke/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload Windows installer
+        if: ${{ inputs.package_installer }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-installer-exe
+          path: ${{ inputs.installer_base_name }}${{ inputs.build_type != 'production' && format('-{0}', inputs.build_type) || '' }}.exe
+          if-no-files-found: error
+          retention-days: 2
+
+      - name: Upload Windows update signature
+        if: ${{ inputs.package_installer && !inputs.skip_signing && inputs.sign_update_artifact }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-installer-exe-signature
+          path: ${{ runner.temp }}/${{ inputs.installer_base_name }}${{ inputs.build_type != 'production' && format('-{0}', inputs.build_type) || '' }}.exe.sparkle-signature
+          retention-days: 2
