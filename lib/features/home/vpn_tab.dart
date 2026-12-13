@@ -174,7 +174,7 @@ class _SettingCard extends ConsumerWidget {
               SettingTile(
                 tileKey: const Key('home.proxy_only_address'),
                 label: 'proxy_only_address'.i18n,
-                icon: Icons.lan_outlined,
+                icon: const Icon(Icons.lan_outlined, size: 20),
                 value: localProxyAddress,
                 actions: const [Icon(Icons.copy_outlined, size: 18)],
                 onTap: () {

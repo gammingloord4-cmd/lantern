@@ -30,24 +30,59 @@ jobs:
 
       - name: Point go.mod to local _radiance
         shell: pwsh
-        run: go mod edit -replace "github.com/getlantern/radiance=./_radiance"
+        run: |
+          $radPath = ($env:GITHUB_WORKSPACE -replace '\\', '/') + '/_radiance'
+          go mod edit -replace "github.com/getlantern/radiance=$radPath"
 
       - name: Set up MinGW
         shell: bash
         run: bash ./scripts/ci/setup-windows-toolchain.sh
 
-      - name: Install Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: "3.50.1"
+      - name: Verify Go compiles
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = "1"
+          go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_grpc" ./lantern-core/ffi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:CGO_ENABLED = "0"
+          go build -mod=mod -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_grpc" github.com/getlantern/radiance/cmd/lanternd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Force -ErrorAction SilentlyContinue lanternd.exe
+
+      - name: Install Flutter directly
+        shell: pwsh
+        run: |
+          $url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.1-stable.zip"
+          $zip = "$env:RUNNER_TEMP\flutter.zip"
+          $dest = "$env:RUNNER_TEMP\flutter-sdk"
+          curl.exe -fsSL --retry 5 -o $zip $url
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          7z x $zip -o"$dest" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$dest\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$dest\flutter\bin\flutter.bat" --version
 
       - name: Enable Flutter Desktop Support
+        shell: pwsh
         run: flutter config --enable-windows-desktop
 
       - name: Create placeholder app.env
         shell: pwsh
         run: New-Item -ItemType File -Path app.env -Force | Out-Null
+
+      - name: Flutter pub get & codegen
+        shell: pwsh
+        run: |
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dart run build_runner build --delete-conflicting-outputs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Analyze Dart code
+        shell: pwsh
+        run: |
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Read app version from pubspec.yaml
         shell: pwsh
@@ -88,16 +123,16 @@ jobs:
           gomobile-cache: "true"
 
       - name: Point go.mod to local _radiance
-        run: go mod edit -replace "github.com/getlantern/radiance=./_radiance"
+        run: go mod edit -replace "github.com/getlantern/radiance=${GITHUB_WORKSPACE}/_radiance"
+
+      - name: Verify Go compiles
+        run: go build -tags "with_gvisor,with_quic,with_wireguard,with_utls,with_grpc" ./lantern-core/mobile
 
       - name: Set up Android
         uses: ./.github/actions/setup-android
 
       - name: Install Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: "3.50.1"
+        uses: ./.github/actions/setup-flutter
 
       - name: Create placeholder app.env
         run: touch app.env
@@ -105,8 +140,16 @@ jobs:
       - name: Install Android dependencies (gomobile)
         run: make install-android-deps
 
+      - name: Flutter pub get & codegen
+        run: |
+          make pubget
+          make gen
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+
       - name: Build Android APK
-        run: make pubget && make gen && make android-debug-ci
+        run: make android-debug-ci
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
