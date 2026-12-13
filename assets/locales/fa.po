@@ -2706,3 +2706,24 @@ msgstr "آدرس پروکسی کپی شد"
 
 msgid "failed_to_update_proxy_only"
 msgstr "تغییر حالت فقط پروکسی ناموفق بود"
+
+msgid "proxy_port_label"
+msgstr "پورت پروکسی"
+
+msgid "proxy_port_hint"
+msgstr "۱۰۲۴ تا ۶۵۵۳۵ (پیش‌فرض: ۱۴۹۸۶)"
+
+msgid "proxy_port_invalid"
+msgstr "شماره پورت باید بین ۱۰۲۴ تا ۶۵۵۳۵ باشد"
+
+msgid "proxy_port_saved"
+msgstr "پورت پروکسی روی %s تنظیم شد"
+
+msgid "proxy_port_save"
+msgstr "ذخیره"
+
+msgid "proxy_port_reset"
+msgstr "پیش‌فرض (۱۴۹۸۶)"
+
+msgid "failed_to_update_proxy_port"
+msgstr "تغییر پورت پروکسی ناموفق بود"

@@ -110,6 +110,10 @@ class _SettingCard extends ConsumerWidget {
     final proxyOnly = ref.watch(
       radianceSettingsProvider.select((s) => s.proxyOnly),
     );
+    final proxyPort = ref.watch(
+      radianceSettingsProvider.select((s) => s.proxyPort),
+    );
+    final proxyAddress = '127.0.0.1:$proxyPort';
     final isUserPro = ref.watch(isUserProProvider);
     final serverType = ref
         .watch(serverLocationProvider)
@@ -175,12 +179,10 @@ class _SettingCard extends ConsumerWidget {
                 tileKey: const Key('home.proxy_only_address'),
                 label: 'proxy_only_address'.i18n,
                 icon: const Icon(Icons.lan_outlined, size: 20),
-                value: localProxyAddress,
+                value: proxyAddress,
                 actions: const [Icon(Icons.copy_outlined, size: 18)],
                 onTap: () {
-                  Clipboard.setData(
-                    const ClipboardData(text: localProxyAddress),
-                  );
+                  Clipboard.setData(ClipboardData(text: proxyAddress));
                   context.showSnackBar('proxy_address_copied'.i18n);
                 },
               ),

@@ -2717,3 +2717,24 @@ msgstr "Proxy address copied to clipboard"
 
 msgid "failed_to_update_proxy_only"
 msgstr "Failed to update Proxy Only mode"
+
+msgid "proxy_port_label"
+msgstr "Proxy Port"
+
+msgid "proxy_port_hint"
+msgstr "1024 - 65535 (default: 14986)"
+
+msgid "proxy_port_invalid"
+msgstr "Enter a port between 1024 and 65535"
+
+msgid "proxy_port_saved"
+msgstr "Proxy port set to %s"
+
+msgid "proxy_port_save"
+msgstr "Save"
+
+msgid "proxy_port_reset"
+msgstr "Default (14986)"
+
+msgid "failed_to_update_proxy_port"
+msgstr "Failed to update proxy port"

@@ -9,9 +9,15 @@ on:
         description: "GitHub repo for modified radiance (owner/repo)"
         required: false
         default: ""
+      build_windows:
+        description: "Also build Windows x64 release"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   build-windows:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_windows }}
     runs-on: windows-latest
     steps:
       - name: Checkout lantern
@@ -70,33 +76,21 @@ jobs:
         shell: pwsh
         run: New-Item -ItemType File -Path app.env -Force | Out-Null
 
-      - name: Flutter pub get & codegen
-        shell: pwsh
-        run: |
-          flutter pub get
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dart run build_runner build --delete-conflicting-outputs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Analyze Dart code
-        shell: pwsh
-        run: |
-          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Read app version from pubspec.yaml
         shell: pwsh
         run: |
           $version = (Select-String -Path 'pubspec.yaml' -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value.Trim()
           echo "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Build Windows release
+      - name: Build Windows x64 release (without extra arm64 daemon)
         shell: pwsh
         env:
           CL: /MP4
+          BUILD_TYPE: production
         run: |
-          make windows-release
+          make clean windows pubget gen build-windows-release lanternd-windows-amd64 copy-lanternd-release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Content -Path "build/windows/x64/runner/Release/lanternd-log-level" -Value "info"
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
@@ -148,11 +142,23 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
 
-      - name: Build Android APK
-        run: make android-debug-ci
+      - name: Build Android Release APKs (split per ABI)
+        run: |
+          APP_VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/ //g')
+          export APP_VERSION
+          export BUILD_TYPE=production
+          make android
+          make android-apk-release
+          ls -lh lantern.apk lantern-armv7.apk
 
-      - name: Upload Android APK artifact
+      - name: Upload Android arm64 Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: lantern-android-apk
-          path: build/app/outputs/flutter-apk/*.apk
+          name: lantern-android-arm64-release
+          path: lantern.apk
+
+      - name: Upload Android armv7 Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-android-armv7-release
+          path: lantern-armv7.apk

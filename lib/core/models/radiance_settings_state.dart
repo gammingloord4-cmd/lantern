@@ -23,9 +23,13 @@ class RadianceSettingsState {
   // user turns it off, like radiance's own default; the server's flag
   // decides whether it does anything.
   final bool proxyless;
-  // On desktop, omit the TUN interface and only expose the local HTTP/SOCKS5
-  // proxy (127.0.0.1:14986).
+  // On desktop/Android, omit the TUN interface and only expose the local
+  // HTTP/SOCKS5 proxy.
   final bool proxyOnly;
+  // Custom local HTTP/SOCKS5 proxy port (default 14986).
+  final int proxyPort;
+
+  String get localProxyAddress => '127.0.0.1:$proxyPort';
 
   const RadianceSettingsState({
     this.blockAds = false,
@@ -35,6 +39,7 @@ class RadianceSettingsState {
     this.unboundedEnabled = false,
     this.proxyless = true,
     this.proxyOnly = false,
+    this.proxyPort = 14986,
   });
 
   RadianceSettingsState copyWith({
@@ -45,6 +50,7 @@ class RadianceSettingsState {
     bool? unboundedEnabled,
     bool? proxyless,
     bool? proxyOnly,
+    int? proxyPort,
   }) {
     return RadianceSettingsState(
       blockAds: blockAds ?? this.blockAds,
@@ -54,6 +60,7 @@ class RadianceSettingsState {
       unboundedEnabled: unboundedEnabled ?? this.unboundedEnabled,
       proxyless: proxyless ?? this.proxyless,
       proxyOnly: proxyOnly ?? this.proxyOnly,
+      proxyPort: proxyPort ?? this.proxyPort,
     );
   }
 
@@ -67,7 +74,8 @@ class RadianceSettingsState {
           peerProxy == other.peerProxy &&
           unboundedEnabled == other.unboundedEnabled &&
           proxyless == other.proxyless &&
-          proxyOnly == other.proxyOnly;
+          proxyOnly == other.proxyOnly &&
+          proxyPort == other.proxyPort;
 
   @override
   int get hashCode => Object.hash(
@@ -78,5 +86,6 @@ class RadianceSettingsState {
     unboundedEnabled,
     proxyless,
     proxyOnly,
+    proxyPort,
   );
 }

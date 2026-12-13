@@ -52,6 +52,10 @@ class VPNSetting extends HookConsumerWidget {
     final proxyOnly = ref.watch(
       radianceSettingsProvider.select((s) => s.proxyOnly),
     );
+    final proxyPort = ref.watch(
+      radianceSettingsProvider.select((s) => s.proxyPort),
+    );
+    final proxyAddress = '127.0.0.1:$proxyPort';
 
     Future<void> setProxyOnly(bool value) async {
       final result = await ref
@@ -61,6 +65,71 @@ class VPNSetting extends HookConsumerWidget {
       result.fold(
         (_) => context.showSnackBar('failed_to_update_proxy_only'.i18n),
         (_) {},
+      );
+    }
+
+    Future<void> editProxyPort() async {
+      final controller = TextEditingController(text: '$proxyPort');
+      final entered = await showDialog<int>(
+        context: context,
+        builder: (dialogContext) {
+          String? errorText;
+          return StatefulBuilder(
+            builder: (dialogContext, setDialogState) => AlertDialog(
+              title: Text('proxy_port_label'.i18n),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: controller,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    maxLength: 5,
+                    decoration: InputDecoration(
+                      hintText: 'proxy_port_hint'.i18n,
+                      errorText: errorText,
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () =>
+                      Navigator.of(dialogContext).pop(defaultProxyPort),
+                  child: Text('proxy_port_reset'.i18n),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text('cancel'.i18n),
+                ),
+                TextButton(
+                  onPressed: () {
+                    final parsed = int.tryParse(controller.text.trim());
+                    if (parsed == null || parsed < 1024 || parsed > 65535) {
+                      setDialogState(() {
+                        errorText = 'proxy_port_invalid'.i18n;
+                      });
+                      return;
+                    }
+                    Navigator.of(dialogContext).pop(parsed);
+                  },
+                  child: Text('proxy_port_save'.i18n),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+      controller.dispose();
+      if (entered == null || entered == proxyPort || !context.mounted) return;
+      final result = await ref
+          .read(radianceSettingsProvider.notifier)
+          .setProxyPort(entered);
+      if (!context.mounted) return;
+      result.fold(
+        (_) => context.showSnackBar('failed_to_update_proxy_port'.i18n),
+        (_) => context.showSnackBar('proxy_port_saved'.i18n.fill([entered])),
       );
     }
     return ListView(
@@ -116,7 +185,7 @@ class VPNSetting extends HookConsumerWidget {
                     tileKey: const Key('vpn_setting.proxy_only_address'),
                     label: 'proxy_only_address'.i18n,
                     subtitle: Text(
-                      localProxyAddress,
+                      proxyAddress,
                       style: textTheme.labelMedium!.copyWith(
                         color: context.textSecondary,
                         letterSpacing: 0.0,
@@ -124,11 +193,24 @@ class VPNSetting extends HookConsumerWidget {
                     ),
                     icon: Icons.copy_outlined,
                     onPressed: () {
-                      Clipboard.setData(
-                        const ClipboardData(text: localProxyAddress),
-                      );
+                      Clipboard.setData(ClipboardData(text: proxyAddress));
                       context.showSnackBar('proxy_address_copied'.i18n);
                     },
+                  ),
+                  DividerSpace(),
+                  AppTile(
+                    tileKey: const Key('vpn_setting.proxy_port'),
+                    label: 'proxy_port_label'.i18n,
+                    subtitle: Text(
+                      '$proxyPort',
+                      style: textTheme.labelMedium!.copyWith(
+                        color: context.textSecondary,
+                        letterSpacing: 0.0,
+                      ),
+                    ),
+                    icon: Icons.tune_outlined,
+                    trailing: const Icon(Icons.edit_outlined, size: 18),
+                    onPressed: editProxyPort,
                   ),
                 ],
                 DividerSpace(),

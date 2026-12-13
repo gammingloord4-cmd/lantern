@@ -10,6 +10,8 @@ import (
 	"github.com/getlantern/lantern/lantern-core/utils"
 )
 
-func createClient(_ context.Context, _ *utils.Opts) (*ipc.Client, error) {
-	return ipc.NewClient(), nil
+func createClient(ctx context.Context, opts *utils.Opts) (*ipc.Client, error) {
+	client := ipc.NewClient()
+	ensureWindowsDaemon(ctx, client, opts)
+	return client, nil
 }

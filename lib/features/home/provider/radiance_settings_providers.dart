@@ -11,11 +11,14 @@ part 'radiance_settings_providers.g.dart';
 /// Radiance's settings key for trying sites directly before the VPN.
 const proxylessSettingKey = 'proxyless';
 
-/// Radiance's settings key for Proxy Only mode (omits TUN on desktop).
+/// Radiance's settings key for Proxy Only mode (omits TUN).
 const proxyOnlySettingKey = 'proxy_only';
 
-/// Fixed local HTTP/SOCKS5 proxy address exposed by radiance on desktop.
-const localProxyAddress = '127.0.0.1:14986';
+/// Radiance's settings key for custom local HTTP/SOCKS5 proxy port.
+const proxyPortSettingKey = 'proxy_port';
+
+/// Default local HTTP/SOCKS5 proxy port exposed by radiance.
+const defaultProxyPort = 14986;
 
 /// Reads the proxyless setting from radiance's settings, which leave it unset
 /// until the user changes it; unset means on.
@@ -28,6 +31,16 @@ bool proxylessFromSettings(Map<String, dynamic> settings) {
 bool proxyOnlyFromSettings(Map<String, dynamic> settings) {
   final v = settings[proxyOnlySettingKey];
   return v is bool ? v : false;
+}
+
+/// Reads the proxy_port setting from radiance's settings; unset/0 means defaultProxyPort.
+int proxyPortFromSettings(Map<String, dynamic> settings) {
+  final v = settings[proxyPortSettingKey];
+  if (v is num) {
+    final p = v.toInt();
+    if (p >= 1024 && p <= 65535) return p;
+  }
+  return defaultProxyPort;
 }
 
 /// Holds radiance-backed VPN preferences in memory.
@@ -102,6 +115,7 @@ class RadianceSettings extends _$RadianceSettings {
     // is in flight is newer than its answer, so it keeps its value (below).
     final proxylessWrites = _proxylessWrites;
     final proxyOnlyWrites = _proxyOnlyWrites;
+    final proxyPortWrites = _proxyPortWrites;
     final routingRequests = _routingRequests;
     final settingsF = svc.getSettings();
 
@@ -146,6 +160,12 @@ class RadianceSettings extends _$RadianceSettings {
               (_) => defaults.proxyOnly,
               (s) => proxyOnlyFromSettings(s),
             ),
+      proxyPort: proxyPortWrites != _proxyPortWrites
+          ? state.proxyPort
+          : settings.fold(
+              (_) => defaults.proxyPort,
+              (s) => proxyPortFromSettings(s),
+            ),
     );
   }
 
@@ -155,6 +175,12 @@ class RadianceSettings extends _$RadianceSettings {
 
   /// Proxy Only writes run one at a time, in order.
   Future<Either<Failure, Unit>> _proxyOnlyChain = Future.value(right(unit));
+
+  /// Counts Proxy Port writes started, so an older read doesn't overwrite it.
+  int _proxyPortWrites = 0;
+
+  /// Proxy Port writes run one at a time, in order.
+  Future<Either<Failure, Unit>> _proxyPortChain = Future.value(right(unit));
 
   /// Counts Try Direct First writes started, so a settings read that began
   /// before one doesn't overwrite it.
@@ -306,6 +332,42 @@ class RadianceSettings extends _$RadianceSettings {
       },
       (_) {
         state = state.copyWith(proxyOnly: value);
+        return right(unit);
+      },
+    );
+  }
+
+  /// Updates the custom local HTTP/SOCKS5 proxy port (1024..65535, or 0 for default).
+  /// Radiance restarts the tunnel if currently connected.
+  Future<Either<Failure, Unit>> setProxyPort(int port) {
+    _proxyPortWrites++;
+    final next = _proxyPortChain.then((_) => _writeProxyPort(port));
+    _proxyPortChain = next.catchError(
+      (Object e) =>
+          left<Failure, Unit>(Failure(error: '$e', localizedErrorMessage: '')),
+    );
+    return next;
+  }
+
+  Future<Either<Failure, Unit>> _writeProxyPort(int port) async {
+    final effective = port == 0 ? defaultProxyPort : port;
+    final svc = ref.read(lanternServiceProvider);
+    final result = await svc.patchSettings({proxyPortSettingKey: port});
+    if (!ref.mounted) return result;
+    return result.fold(
+      (err) async {
+        appLogger.error('setProxyPort failed: ${err.error}');
+        final current = await svc.getSettings();
+        if (ref.mounted) {
+          current.fold(
+            (_) {},
+            (s) => state = state.copyWith(proxyPort: proxyPortFromSettings(s)),
+          );
+        }
+        return left(err);
+      },
+      (_) {
+        state = state.copyWith(proxyPort: effective);
         return right(unit);
       },
     );
