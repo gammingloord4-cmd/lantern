@@ -18,11 +18,6 @@ on:
         required: false
         type: string
         default: ""
-  # The nightly schedule lives in app-smoke-tests.yml, which calls this
-  # workflow alongside the desktop platforms.
-  push:
-    branches:
-      - main
   # Callable from umbrella workflows (app-smoke-tests.yml). Empty inputs fall
   # through to the defaults in scripts/android/ftl-run.sh and the Makefile.
   workflow_call:

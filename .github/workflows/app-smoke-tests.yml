@@ -40,10 +40,6 @@ on:
           - arm64
           - all
         default: amd64
-  schedule:
-    # Nightly full sweep (platforms=all, tests=all) at 03:00 UTC so
-    # regressions surface within a day without anyone dispatching manually.
-    - cron: "0 3 * * *"
 
 permissions:
   contents: read

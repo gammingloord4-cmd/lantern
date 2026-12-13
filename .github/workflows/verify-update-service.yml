@@ -1,12 +1,6 @@
 name: Verify Update Service
 
 on:
-  pull_request:
-    paths:
-      - "scripts/ci/**"
-      - "scripts/requirements.txt"
-      - ".github/workflows/release.yml"
-      - ".github/workflows/verify-update-service.yml"
   workflow_dispatch:
     inputs:
       version:

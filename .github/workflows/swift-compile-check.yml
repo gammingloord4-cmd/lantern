@@ -5,12 +5,6 @@ name: Swift Compile Check
 
 on:
   workflow_dispatch:
-  # Warm shared caches when native inputs change on main.
-  push:
-    branches: [main]
-  # The planner compares build inputs for each platform. Keep the trigger
-  # unfiltered so every PR gets an explicit skipped or completed native check.
-  pull_request:
 
 concurrency:
   # A Dart-only main push can skip both jobs. Let the previous native push

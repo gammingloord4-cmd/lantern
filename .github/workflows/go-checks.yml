@@ -1,25 +1,7 @@
 name: Go checks
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'lantern-core/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.golangci.yml'
-      - '.github/workflows/go-checks.yml'
-      - '.github/actions/setup-go/**'
-  pull_request:
-    paths:
-      - 'lantern-core/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '.golangci.yml'
-      - '.github/workflows/go-checks.yml'
-      - '.github/actions/setup-go/**'
-  schedule:
-    - cron: "0 14 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read

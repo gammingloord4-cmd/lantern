@@ -1,11 +1,7 @@
 name: Update Linked Issue Status
 
 on:
-  # pull_request_target runs the base-branch workflow definition, so
-  # pull-request code can never run with, or read, this job's token
-  pull_request_target:
-    branches:
-      - main
+  workflow_dispatch:
 
 jobs:
   update-issue-status:

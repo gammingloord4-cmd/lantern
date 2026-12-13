@@ -4,9 +4,6 @@
 name: Release cleanup
 
 on:
-  schedule:
-    - cron: "30 3 * * *"
-
   workflow_dispatch:
     inputs:
       dry_run:

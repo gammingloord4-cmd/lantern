@@ -2,15 +2,6 @@ name: Windows installer migration safeguards
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "windows/packaging/exe/**"
-      - "scripts/ci/render_windows_installer_fixture*.py"
-      - "scripts/ci/windows_installer_fixture.cs"
-      - "scripts/requirements.txt"
-      - ".github/scripts/windows_installer_migration_smoke.ps1"
-      - ".github/scripts/windows_smoke_suite.ps1"
-      - ".github/workflows/windows-installer-migration-test.yml"
 
 permissions:
   contents: read

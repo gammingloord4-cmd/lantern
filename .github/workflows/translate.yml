@@ -6,12 +6,6 @@ name: Translate strings
 # The push uses GITHUB_TOKEN, so it triggers no further workflows.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'assets/locales/en.po'
-  schedule:
-    - cron: '0 6 * * 1'   # weekly gap fill: retries anything a failed or partial run left empty
   workflow_dispatch:
     inputs:
       base:

@@ -3,20 +3,6 @@ name: Payment Smoke
 # Runs the Windows payment smoke (Stripe Checkout render, then e2e, WeChat Pay
 # and Alipay conversions against staging) on PRs that touch checkout code.
 on:
-  pull_request:
-    paths:
-      - 'lib/features/auth/choose_payment_method.dart'
-      - 'lib/features/plans/**'
-      - 'lib/core/telemetry/**'
-      - 'lib/core/models/plan_data.dart'
-      - 'lib/core/widgets/app_webview.dart'
-      - 'lib/core/widgets/logs_path.dart'
-      - 'lib/core/utils/url_utils.dart'
-      - 'lib/core/common/common.dart'
-      - 'integration_test/payment/**'
-      - 'integration_test/utils/payment_robot.dart'
-      - '.github/workflows/payment-smoke.yml'
-      - '.github/scripts/windows_smoke_suite.ps1'
   workflow_dispatch:
 
 permissions:

@@ -1156,13 +1156,13 @@ android-integration-apks: $(ANDROID_LIB_BUILD)
 android-ftl-test: android-integration-apks
 	scripts/android/ftl-run.sh
 
-# Builds and checks one single-ABI sideload APK: $(1)=ABI, $(2)=Flutter
-# target platform, $(3)=output file. The AAR keeps every ABI; -Plantern.abis
-# narrows Gradle packaging to match Flutter's single target.
+# Builds and checks a release sideload APK: $(1)=optional single ABI (empty
+# builds one universal APK with all ABIs in android/abi-targets.properties),
+# $(2)=Flutter target platform(s), $(3)=output file.
 define android_apk_for_abi
-	$(STEALTH_PROFILE_ENV) $(ANDROID_IDENTITY_ENV) $(STEALTH_FLUTTER_PREFIX) flutter build apk --target-platform $(2) -Plantern.abis=$(1) --verbose --build-name=$(ANDROID_VERSION_NAME) --release $(STEALTH_FLUTTER_TARGET) $(STEALTH_FLUTTER_OBFUSCATE) $(FLUTTER_DART_DEFINES) $(STEALTH_DART_DEFINES) $(ANDROID_IDENTITY_DART_DEFINES) -Plantern.sideloadUpdates=true
+	$(STEALTH_PROFILE_ENV) $(ANDROID_IDENTITY_ENV) $(STEALTH_FLUTTER_PREFIX) flutter build apk --target-platform $(2) $(if $(strip $(1)),-Plantern.abis=$(1),) --verbose --build-name=$(ANDROID_VERSION_NAME) --release $(STEALTH_FLUTTER_TARGET) $(STEALTH_FLUTTER_OBFUSCATE) $(FLUTTER_DART_DEFINES) $(STEALTH_DART_DEFINES) $(ANDROID_IDENTITY_DART_DEFINES) -Plantern.sideloadUpdates=true
 	$(if $(STEALTH_ENABLED),$(PYTHON) $(STEALTH_ANDROID_ARTIFACT_SANITIZER) --resign $(STEALTH_ANDROID_ARTIFACT_SIGNING_FLAGS) $(ANDROID_APK_RELEASE_BUILD),true)
-	$(ANDROID_ABI_CHECK) --app-abis $(1) --aar $(ANDROID_LIB_PATH) --apk $(ANDROID_APK_RELEASE_BUILD) --release
+	$(ANDROID_ABI_CHECK) $(if $(strip $(1)),--app-abis $(1),) --aar $(ANDROID_LIB_PATH) --apk $(ANDROID_APK_RELEASE_BUILD) --release
 	cp $(ANDROID_APK_RELEASE_BUILD) $(3)
 endef
 
@@ -1175,6 +1175,12 @@ android-apk-release: android-identity-profile $(MAYBE_STEALTH_PROFILE)
 	$(ANDROID_ABI_CHECK) --aar $(ANDROID_LIB_BUILD) --aar $(ANDROID_LIB_PATH)
 	$(call android_apk_for_abi,arm64-v8a,android-arm64,$(ANDROID_RELEASE_APK))
 	$(call android_apk_for_abi,armeabi-v7a,android-arm,$(ANDROID_RELEASE_APK_ARMV7))
+
+# Single universal sideload APK containing every ABI in android/abi-targets.properties.
+.PHONY: android-apk-release-universal
+android-apk-release-universal: android-identity-profile $(MAYBE_STEALTH_PROFILE)
+	$(ANDROID_ABI_CHECK) --aar $(ANDROID_LIB_BUILD) --aar $(ANDROID_LIB_PATH)
+	$(call android_apk_for_abi,,$(ANDROID_APK_TARGET_PLATFORMS),$(ANDROID_RELEASE_APK))
 
 # The AAB carries every ABI in android/abi-targets.properties.
 .PHONY: android-aab-release
