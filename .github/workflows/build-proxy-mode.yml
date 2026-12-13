@@ -1,6 +1,8 @@
 name: Build Windows & Android (Proxy Mode)
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       radiance_repo:
@@ -11,32 +13,31 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: lantern
     steps:
       - name: Checkout lantern
         uses: actions/checkout@v4
-        with:
-          path: lantern
 
       - name: Checkout modified radiance
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.radiance_repo != '' && inputs.radiance_repo || format('{0}/radiance', github.repository_owner) }}
-          path: radiance
+          path: _radiance
 
       - name: Set up Go
-        uses: ./lantern/.github/actions/setup-go
+        uses: ./.github/actions/setup-go
         with:
           cache-scope: windows
+
+      - name: Point go.mod to local _radiance
+        shell: pwsh
+        run: go mod edit -replace "github.com/getlantern/radiance=./_radiance"
 
       - name: Set up MinGW
         shell: bash
         run: bash ./scripts/ci/setup-windows-toolchain.sh
 
       - name: Install Flutter
-        uses: ./lantern/.github/actions/setup-flutter
+        uses: ./.github/actions/setup-flutter
 
       - name: Enable Flutter Desktop Support
         run: flutter config --enable-windows-desktop
@@ -63,36 +64,34 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lantern-windows-x64
-          path: lantern/build/windows/x64/runner/Release/
+          path: build/windows/x64/runner/Release/
 
   build-android:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: lantern
     steps:
       - name: Checkout lantern
         uses: actions/checkout@v4
-        with:
-          path: lantern
 
       - name: Checkout modified radiance
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.radiance_repo != '' && inputs.radiance_repo || format('{0}/radiance', github.repository_owner) }}
-          path: radiance
+          path: _radiance
 
       - name: Set up Go
-        uses: ./lantern/.github/actions/setup-go
+        uses: ./.github/actions/setup-go
         with:
           cache-scope: android
           gomobile-cache: "true"
 
+      - name: Point go.mod to local _radiance
+        run: go mod edit -replace "github.com/getlantern/radiance=./_radiance"
+
       - name: Set up Android
-        uses: ./lantern/.github/actions/setup-android
+        uses: ./.github/actions/setup-android
 
       - name: Install Flutter
-        uses: ./lantern/.github/actions/setup-flutter
+        uses: ./.github/actions/setup-flutter
 
       - name: Create placeholder app.env
         run: touch app.env
@@ -107,4 +106,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lantern-android-apk
-          path: lantern/build/app/outputs/flutter-apk/*.apk
+          path: build/app/outputs/flutter-apk/*.apk
