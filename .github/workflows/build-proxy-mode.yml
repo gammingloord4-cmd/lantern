@@ -147,9 +147,10 @@ jobs:
           APP_VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //;s/ //g')
           export APP_VERSION
           export BUILD_TYPE=production
+          export INSTALLER_NAME=lantern
           make android
           make android-apk-release
-          ls -lh lantern.apk lantern-armv7.apk
+          ls -lh *.apk
 
       - name: Upload Android arm64 Release APK
         uses: actions/upload-artifact@v4
